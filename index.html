@@ -923,9 +923,13 @@ a.pill:hover { border-color: var(--brand); }
     var DEFAULT_PLANS = [
         { duration_hrs: 0.5, label: '30 minutes', amount_ngn: 200 },
         { duration_hrs: 1,   label: '1 hour',     amount_ngn: 300 },
+        { duration_hrs: 1.5, label: '1 hour 30 minutes', amount_ngn: 500 },
         { duration_hrs: 2,   label: '2 hours',    amount_ngn: 600 },
+        { duration_hrs: 2.5, label: '2 hours 30 minutes', amount_ngn: 800 },
         { duration_hrs: 3,   label: '3 hours',    amount_ngn: 900 },
+        { duration_hrs: 3.5, label: '3 hours 30 minutes', amount_ngn: 1100 },
         { duration_hrs: 4,   label: '4 hours',    amount_ngn: 1200 },
+        { duration_hrs: 4.5, label: '4 hours 30 minutes', amount_ngn: 1400 },
         { duration_hrs: 6,   label: '6 hours',    amount_ngn: 1500 },
         { duration_hrs: 12,  label: '12 hours',   amount_ngn: 2500 }
     ];
@@ -942,11 +946,19 @@ a.pill:hover { border-color: var(--brand); }
     function durParts(h) {
         h = Number(h);
         if (h < 1) return { n: Math.round(h * 60), u: 'min' };
+        if (h % 1) {
+            var wholeHours = Math.floor(h), extraMins = Math.round((h - wholeHours) * 60);
+            return { n: wholeHours, u: (wholeHours === 1 ? 'hour' : 'hours') + ' ' + extraMins + ' min' };
+        }
         return { n: h, u: h === 1 ? 'hour' : 'hours' };
     }
     function durText(h) {
         h = Number(h);
         if (h < 1) return Math.round(h * 60) + ' minutes';
+        if (h % 1) {
+            var wholeHours = Math.floor(h), extraMins = Math.round((h - wholeHours) * 60);
+            return wholeHours + (wholeHours === 1 ? ' hour ' : ' hours ') + extraMins + ' minutes';
+        }
         return h + (h === 1 ? ' hour' : ' hours');
     }
 
@@ -1338,22 +1350,32 @@ a.pill:hover { border-color: var(--brand); }
     }
 
     function loadPricing() {
-        return run(sb.from('pricing').select('*').eq('is_active', true).order('sort_order'), function (res) {
+        return run(sb.from('pricing').select('*').eq('is_active', true).order('duration_hrs', { ascending: true }), function (res) {
             if (!res.error && Array.isArray(res.data)) applyPricing(res.data);
         });
     }
 
-    /* Only a successful answer from the vouchers table counts as "known". */
+    /* Count each plan directly so the REST row limit cannot hide stock. */
     function loadStock() {
-        return run(sb.from('vouchers').select('duration_hrs').eq('status', 'unused'), function (res) {
-            if (res.error || !Array.isArray(res.data)) return;
+        return Promise.all(plans.map(function (p) {
+            return sb.from('vouchers')
+                .select('id', { count: 'exact', head: true })
+                .eq('status', 'unused')
+                .eq('duration_hrs', p.duration_hrs)
+                .neq('omada_status', 'expired');
+        })).then(function (results) {
             var next = {};
-            res.data.forEach(function (v) {
-                var k = String(Number(v.duration_hrs));
-                next[k] = (next[k] || 0) + 1;
-            });
+            for (var i = 0; i < results.length; i++) {
+                if (results[i].error || results[i].count == null) {
+                    console.warn('supabase stock count failed', results[i].error);
+                    return;
+                }
+                next[planKey(plans[i])] = results[i].count;
+            }
             stock = next;
             paintStock();
+        }).catch(function (e) {
+            console.warn('supabase stock count failed', e);
         });
     }
 
