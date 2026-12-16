@@ -17,7 +17,7 @@ const CORS = {
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY  = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const PAYSTACK_KEY = Deno.env.get("PAYSTACK_SECRET_KEY")!;
-const SITE_URL     = Deno.env.get("SITE_URL") ?? "https://lasnoches.netlify.app";
+const SITE_URL     = (Deno.env.get("SITE_URL") ?? "https://lasnocheslimited.com").replace(/\/$/, "");
 
 const sbHeaders = {
   "Content-Type": "application/json",
@@ -97,7 +97,7 @@ Deno.serve(async (req) => {
         amount: plan.amount_ngn * 100,
         reference,
         currency: "NGN",
-        callback_url: `${SITE_URL}/home.html`,
+        callback_url: `${SITE_URL}/index.html`,
         metadata: {
           plan: plan.label,
           duration_hrs: plan.duration_hrs,
