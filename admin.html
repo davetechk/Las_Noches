@@ -154,7 +154,8 @@
             </div>
           </div>
           <button class="btn btn-primary btn-lg" id="bRun" style="margin-top:.9rem">Run report</button>
-          <p class="dim" style="font-size:.74rem;margin-top:.6rem">Any range up to 365 days.</p>
+          <button class="btn btn-quiet btn-sm" id="bResetTotals" style="margin:.6rem 0 0 .4rem">Reset displayed totals</button>
+          <p class="dim" style="font-size:.74rem;margin-top:.6rem">Any range up to 365 days. Reset affects this admin account in this browser only; Supabase records are kept.</p>
         </div>
 
         <div class="card panel">
@@ -261,6 +262,13 @@ function show(id) {
 }
 
 let rows = [], summary = {}, range = { from: '', to: '' };
+let adminUserId = null;
+
+const ADMIN_BASELINE_PREFIX = 'ln_admin_reporting_baseline_';
+
+function reportingBaseline() {
+  return localStorage.getItem(ADMIN_BASELINE_PREFIX + adminUserId) || '1970-01-01T00:00:00.000Z';
+}
 
 const ADMIN_IDLE_MS = 5 * 60 * 1000;
 const ADMIN_SESSION_KEY = 'ln_admin_expires_at';
@@ -332,6 +340,7 @@ async function boot() {
     return showLogin('This account is not authorized for Admin.');
   }
 
+  adminUserId = data.user.id;
   $('who').textContent = data.user.email;
   show('scDash');
   scheduleAdminExpiry();
@@ -344,21 +353,46 @@ async function boot() {
 
 async function headline() {
   const d = today();
+  const recentEntries = [];
+  const pageSize = 1000;
+  let offset = 0;
+  while (true) {
+    const { data, error } = await sb.from('entries')
+      .select('entry_date,amount_paid,created_at')
+      .gte('created_at', reportingBaseline())
+      .order('created_at', { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (error) { toast('Could not load totals: ' + error.message, 'bad'); return; }
+    const page = data || [];
+    recentEntries.push(...page);
+    if (page.length < pageSize) break;
+    offset += page.length;
+  }
 
-  const { data: td } = await sb.from('entries').select('amount_paid').eq('entry_date', d);
-  $('kToday').textContent = (td || []).length;
-  $('kTodayRev').textContent = naira((td || []).reduce((a, r) => a + Number(r.amount_paid), 0));
-
-  const { data: life } = await sb.from('lifetime_stats').select('*').maybeSingle();
-  $('kTotal').textContent = life?.total_entries ?? 0;
-  $('kRev').textContent   = naira(life?.total_revenue ?? 0);
-  $('kDays').textContent  = life?.active_days ?? 0;
+  const todayEntries = recentEntries.filter(r => r.entry_date === d);
+  const revenue = recentEntries.reduce((sum, r) => sum + Number(r.amount_paid || 0), 0);
+  $('kToday').textContent = todayEntries.length;
+  $('kTodayRev').textContent = naira(todayEntries.reduce((sum, r) => sum + Number(r.amount_paid || 0), 0));
+  $('kTotal').textContent = recentEntries.length;
+  $('kRev').textContent = naira(revenue);
+  $('kDays').textContent = new Set(recentEntries.map(r => r.entry_date)).size;
 
   const { count } = await sb.from('vouchers')
     .select('code', { count: 'exact', head: true })
-    .eq('status', 'in_use');
+    .eq('status', 'in_use')
+    .gte('claimed_at', reportingBaseline());
   $('kVouch').textContent = count ?? 0;
 }
+
+$('bResetTotals').addEventListener('click', async () => {
+  if (!adminUserId) return;
+  if (!confirm('Start the dashboard totals from now? Existing Supabase records will not be deleted. This reset applies only to this admin account in this browser.')) return;
+  localStorage.setItem(ADMIN_BASELINE_PREFIX + adminUserId, new Date().toISOString());
+  toast('Displayed totals reset. Supabase records are unchanged.', 'ok');
+  await headline();
+  setPreset(7);
+  await run();
+});
 
 /* ---------- range ---------- */
 
@@ -400,6 +434,7 @@ async function run() {
   const { data, error } = await sb.from('entries')
     .select('entry_date,voucher_code,seat_number,time_in,time_out,duration_hrs,amount_paid')
     .gte('entry_date', from).lte('entry_date', to)
+    .gte('created_at', reportingBaseline())
     .order('entry_date', { ascending: false })
     .order('time_in', { ascending: false });
 
