@@ -561,13 +561,26 @@ function resetForm() {
 /* ---------- vouchers ---------- */
 
 async function loadVouchers() {
-  const { data, error } = await sb.from('vouchers')
-    .select('code,duration_hrs,omada_status')
-    .eq('status', 'unused')
-    .order('duration_hrs');
+  const rows = [];
+  const pageSize = 1000;
+  let from = 0;
 
-  if (error) { console.error(error); return; }
-  state.vouchers = (data || []).filter(v => v.omada_status !== 'expired');
+  while (true) {
+    const { data, error } = await sb.from('vouchers')
+      .select('code,duration_hrs,omada_status')
+      .eq('status', 'unused')
+      .order('duration_hrs')
+      .order('code')
+      .range(from, from + pageSize - 1);
+
+    if (error) { console.error(error); return; }
+    const page = data || [];
+    if (!page.length) break;
+    rows.push(...page);
+    from += page.length;
+  }
+
+  state.vouchers = rows.filter(v => v.omada_status !== 'expired');
   $('pVouchers').textContent = `${state.vouchers.length} available`;
   renderVouchers();
 }
