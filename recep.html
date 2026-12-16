@@ -342,7 +342,7 @@
 const sb = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
 
 const $  = id => document.getElementById(id);
-const SEATS = 15;
+const SEATS = 16;
 
 const state = {
   session: null,       // { id, session_date, receptionist_name }
@@ -496,7 +496,13 @@ function renderRoom() {
     if (!s.is_active) {
       btn.classList.add('off');
       btn.disabled = true;
-      btn.innerHTML = `<span class="n">${n}</span><span class="s">Closed</span>`;
+      btn.innerHTML = `<span class="n">${n === 16 ? 'Couch' : n}</span><span class="s">Closed</span>`;
+    } else if (n === 16) {
+      if (s.is_occupied) busy++;
+      btn.classList.add('couch', s.is_occupied ? 'busy' : 'free');
+      btn.innerHTML = `<span class="n">Couch</span><span class="s">${s.is_occupied ? 'In use · shared' : 'Free · shared'}</span>`;
+      if (s.is_occupied && s.occupied_until) btn.title = `Current booking until ${hhmm(s.occupied_until)} · additional guests allowed`;
+      btn.addEventListener('click', () => pickSeat(n));
     } else if (s.is_occupied) {
       busy++;
       btn.classList.add('busy');
