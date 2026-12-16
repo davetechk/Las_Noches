@@ -262,7 +262,43 @@ function show(id) {
 
 let rows = [], summary = {}, range = { from: '', to: '' };
 
+const ADMIN_IDLE_MS = 5 * 60 * 1000;
+const ADMIN_SESSION_KEY = 'ln_admin_expires_at';
+let adminIdleTimer;
+
 /* ---------- auth ---------- */
+
+function showLogin(message) {
+  clearTimeout(adminIdleTimer);
+  sessionStorage.removeItem(ADMIN_SESSION_KEY);
+  show('scLogin');
+  if (message) toast(message, 'bad');
+}
+
+function scheduleAdminExpiry() {
+  clearTimeout(adminIdleTimer);
+  const expiresAt = Number(sessionStorage.getItem(ADMIN_SESSION_KEY));
+  adminIdleTimer = setTimeout(async () => {
+    if (Date.now() < Number(sessionStorage.getItem(ADMIN_SESSION_KEY))) return scheduleAdminExpiry();
+    sessionStorage.removeItem(ADMIN_SESSION_KEY);
+    await sb.auth.signOut();
+    showLogin('Admin session expired. Sign in again.');
+  }, Math.max(0, expiresAt - Date.now()));
+}
+
+function extendAdminSession() {
+  if (!$('scDash').classList.contains('on')) return;
+  const expiresAt = Number(sessionStorage.getItem(ADMIN_SESSION_KEY));
+  if (!expiresAt || Date.now() >= expiresAt) {
+    scheduleAdminExpiry();
+    return;
+  }
+  sessionStorage.setItem(ADMIN_SESSION_KEY, String(Date.now() + ADMIN_IDLE_MS));
+  scheduleAdminExpiry();
+}
+
+['click', 'keydown', 'pointerdown', 'touchstart'].forEach(eventName =>
+  document.addEventListener(eventName, extendAdminSession, { passive: true }));
 
 $('fLogin').addEventListener('submit', async e => {
   e.preventDefault();
@@ -270,16 +306,35 @@ $('fLogin').addEventListener('submit', async e => {
   const { error } = await sb.auth.signInWithPassword({ email: $('em').value.trim(), password: $('pw').value });
   b.disabled = false; b.textContent = 'Sign in';
   if (error) { toast('Wrong email or password.', 'bad'); return; }
+  sessionStorage.setItem(ADMIN_SESSION_KEY, String(Date.now() + ADMIN_IDLE_MS));
   boot();
 });
 
-$('bOut').addEventListener('click', async () => { await sb.auth.signOut(); show('scLogin'); });
+$('bOut').addEventListener('click', async () => {
+  sessionStorage.removeItem(ADMIN_SESSION_KEY);
+  await sb.auth.signOut();
+  showLogin();
+});
 
 async function boot() {
+  const expiresAt = Number(sessionStorage.getItem(ADMIN_SESSION_KEY));
+  if (!expiresAt || Date.now() >= expiresAt) {
+    sessionStorage.removeItem(ADMIN_SESSION_KEY);
+    show('scLogin');
+    return;
+  }
+
   const { data } = await sb.auth.getUser();
-  if (!data.user) return show('scLogin');
+  if (!data.user) return showLogin();
+  const { data: isAdmin, error: roleError } = await sb.rpc('is_admin');
+  if (roleError || isAdmin !== true) {
+    await sb.auth.signOut();
+    return showLogin('This account is not authorized for Admin.');
+  }
+
   $('who').textContent = data.user.email;
   show('scDash');
+  scheduleAdminExpiry();
   await headline();
   setPreset(7);
   run();
